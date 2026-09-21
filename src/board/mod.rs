@@ -1,5 +1,5 @@
-mod board;
-mod square;
+mod goban;
+mod stone;
 
-pub use board::Board;
-pub use square::Square;
+pub use goban::Goban;
+pub use stone::Stone;
