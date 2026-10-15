@@ -1,143 +1,129 @@
 mod args;
 
-use std::ops;
-
 use clap::Parser as _;
 use eframe::egui;
 use gomoku::{
-    board::{Goban, Stone},
+    board::{AnyGoban, Color, Game, Goban, Square},
     vec2::Vec2,
 };
 
 use crate::args::Args;
 
-enum AnyGoban {
-    Goban9(Box<Goban<9>>),
-    Goban13(Box<Goban<13>>),
-    Goban15(Box<Goban<15>>),
-    Goban19(Box<Goban<19>>),
-}
-
-impl ops::Index<usize> for AnyGoban {
-    type Output = Stone;
-    fn index(&self, i: usize) -> &Self::Output {
-        match self {
-            AnyGoban::Goban9(goban) => &goban[i],
-            AnyGoban::Goban13(goban) => &goban[i],
-            AnyGoban::Goban15(goban) => &goban[i],
-            AnyGoban::Goban19(goban) => &goban[i],
-        }
-    }
-}
-
-impl ops::IndexMut<usize> for AnyGoban {
-    fn index_mut(&mut self, i: usize) -> &mut Self::Output {
-        match self {
-            AnyGoban::Goban9(goban) => &mut goban[i],
-            AnyGoban::Goban13(goban) => &mut goban[i],
-            AnyGoban::Goban15(goban) => &mut goban[i],
-            AnyGoban::Goban19(goban) => &mut goban[i],
-        }
-    }
-}
-
-impl ops::Index<Vec2> for AnyGoban {
-    type Output = Stone;
-    fn index(&self, i: Vec2) -> &Self::Output {
-        match self {
-            AnyGoban::Goban9(goban) => &goban[i],
-            AnyGoban::Goban13(goban) => &goban[i],
-            AnyGoban::Goban15(goban) => &goban[i],
-            AnyGoban::Goban19(goban) => &goban[i],
-        }
-    }
-}
-
-impl ops::IndexMut<Vec2> for AnyGoban {
-    fn index_mut(&mut self, i: Vec2) -> &mut Self::Output {
-        match self {
-            AnyGoban::Goban9(goban) => &mut goban[i],
-            AnyGoban::Goban13(goban) => &mut goban[i],
-            AnyGoban::Goban15(goban) => &mut goban[i],
-            AnyGoban::Goban19(goban) => &mut goban[i],
-        }
-    }
-}
-
-impl AnyGoban {
-    fn size(&self) -> usize {
-        match self {
-            Self::Goban9(_) => 9,
-            Self::Goban13(_) => 13,
-            Self::Goban15(_) => 15,
-            Self::Goban19(_) => 19,
-        }
-    }
-
-    fn iter(&self) -> impl Iterator<Item = (Vec2, Stone)> {
-        match self {
-            AnyGoban::Goban9(goban) => {
-                Box::new(goban.iter()) as Box<dyn Iterator<Item = (Vec2, Stone)>>
-            }
-            AnyGoban::Goban13(goban) => Box::new(goban.iter()),
-            AnyGoban::Goban15(goban) => Box::new(goban.iter()),
-            AnyGoban::Goban19(goban) => Box::new(goban.iter()),
-        }
-    }
-}
-
 struct GomokuApp {
-    goban: AnyGoban,
+    game: Game,
+}
+
+const BOARD_FILL: egui::Color32 = egui::Color32::from_rgb(0xDC, 0xB3, 0x5C);
+
+fn board_frame() -> egui::Frame {
+    egui::Frame::default().fill(BOARD_FILL)
+}
+
+fn stone_color(color: Color) -> egui::Color32 {
+    match color {
+        Color::Black => egui::Color32::BLACK,
+        Color::White => egui::Color32::WHITE,
+    }
 }
 
 impl eframe::App for GomokuApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::right("toolbar")
+            .frame(board_frame())
+            .show(ui, |ui| {
+                if ui
+                    .add_enabled(self.game.can_undo(), egui::Button::new("Undo"))
+                    .clicked()
+                {
+                    self.game.undo();
+                }
+
+                ui.separator();
+
+                // the list of moves
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for (i, played) in self.game.history().enumerate() {
+                            let mut text = egui::RichText::new(format!(
+                                "{:>3}. ({}, {})",
+                                i + 1,
+                                played.pos.x,
+                                played.pos.y
+                            ))
+                            .monospace()
+                            .color(stone_color(played.color));
+                            if played.captured {
+                                text = text.underline();
+                            }
+                            ui.label(text);
+                        }
+                    });
+            });
+
+        egui::Panel::top("score")
+            .frame(board_frame().inner_margin(6.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for color in [Color::Black, Color::White] {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
+                        ui.painter()
+                            .circle_filled(rect.center(), 8.0, stone_color(color));
+                        ui.label(
+                            egui::RichText::new(self.game.captured(color).to_string())
+                                .monospace()
+                                .size(18.0)
+                                .color(stone_color(color)),
+                        );
+                        ui.add_space(16.0);
+                    }
+                });
+            });
+
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(egui::Color32::from_rgb(0xDC, 0xB3, 0x5C)))
+            .frame(board_frame())
             .show(ui, |ui| {
                 let side = ui.available_size().min_elem();
                 let (response, painter) =
                     ui.allocate_painter(egui::Vec2::splat(side), egui::Sense::click_and_drag());
-                let (release_primary, release_secondary, release_pos) = ui.input(|i| {
+                let (release_primary, release_pos) = ui.input(|i| {
                     (
                         i.pointer.button_released(egui::PointerButton::Primary),
-                        i.pointer.button_released(egui::PointerButton::Secondary),
                         i.pointer.interact_pos(),
                     )
                 });
 
+                let n = self.game.size();
                 let board = response.rect.shrink(side * 0.05);
-                let step = board.width() / (self.goban.size() - 1) as f32;
+                let step = board.width() / (n - 1) as f32;
+                let radius = step * 0.47;
                 let at = |col: usize, row: usize| {
                     board.min + egui::vec2(col as f32 * step, row as f32 * step)
                 };
                 let line = egui::Stroke::new(1.0, egui::Color32::BLACK);
-                for i in 0..self.goban.size() {
-                    painter.line_segment([at(i, 0), at(i, self.goban.size() - 1)], line);
-                    painter.line_segment([at(0, i), at(self.goban.size() - 1, i)], line);
+                for i in 0..n {
+                    painter.line_segment([at(i, 0), at(i, n - 1)], line);
+                    painter.line_segment([at(0, i), at(n - 1, i)], line);
                 }
 
-                if (release_primary || release_secondary)
+                if release_primary
                     && response.contains_pointer()
                     && let Some(p) = release_pos
                 {
-                    let n = self.goban.size();
                     let max = (n - 1) as f32;
 
                     let col = ((p.x - board.min.x) / step).round();
                     let row = ((p.y - board.min.y) / step).round();
 
                     if (0.0..=max).contains(&col) && (0.0..=max).contains(&row) {
-                        let stone = if release_primary {
-                            gomoku::board::Stone::White
-                        } else {
-                            gomoku::board::Stone::Black
-                        };
-                        self.goban[Vec2::new(col as usize, row as usize)] = stone;
+                        let pos = Vec2::new(col as usize, row as usize);
+                        if self.game.stone(pos) == Square::Empty {
+                            self.game.play(pos);
+                        }
                     }
                 }
                 if let Some(p) = response.hover_pos() {
-                    let n = self.goban.size();
                     let max = (n - 1) as f32;
 
                     let col = ((p.x - board.min.x) / step).round();
@@ -146,34 +132,19 @@ impl eframe::App for GomokuApp {
                     // only preview on a valid, empty intersection
                     if (0.0..=max).contains(&col)
                         && (0.0..=max).contains(&row)
-                        && self.goban[Vec2::new(col as usize, row as usize)]
-                            == gomoku::board::Stone::Empty
+                        && self.game.stone(Vec2::new(col as usize, row as usize)) == Square::Empty
                     {
                         painter.circle_filled(
                             at(col as usize, row as usize),
-                            step * 0.47,
-                            egui::Color32::from_gray(0x88), // semi-transparent grey
+                            radius,
+                            stone_color(self.game.turn()).gamma_multiply(0x88 as f32 / 255.0),
                         );
                     }
                 }
 
-                for (pos, stone) in self.goban.iter() {
-                    match stone {
-                        Stone::Empty => {}
-                        Stone::White => {
-                            painter.circle_filled(
-                                at(pos.x, pos.y),
-                                step * 0.47,
-                                egui::Color32::WHITE,
-                            );
-                        }
-                        Stone::Black => {
-                            painter.circle_filled(
-                                at(pos.x, pos.y),
-                                step * 0.47,
-                                egui::Color32::BLACK,
-                            );
-                        }
+                for (pos, stone) in self.game.iter() {
+                    if let Square::Stone(color) = stone {
+                        painter.circle_filled(at(pos.x, pos.y), radius, stone_color(color));
                     }
                 }
             });
@@ -182,17 +153,18 @@ impl eframe::App for GomokuApp {
 
 fn main() -> Result<(), eframe::Error> {
     let args = Args::parse();
-    let mut goban = match args.goban_size {
+    let goban = match args.goban_size {
         args::GobanSize::Goban9 => AnyGoban::Goban9(Box::new(Goban::empty())),
         args::GobanSize::Goban13 => AnyGoban::Goban13(Box::new(Goban::empty())),
         args::GobanSize::Goban15 => AnyGoban::Goban15(Box::new(Goban::empty())),
         args::GobanSize::Goban19 => AnyGoban::Goban19(Box::new(Goban::empty())),
     };
-    goban[Vec2::new(3, 3)] = Stone::Black;
-    goban[Vec2::new(6, 6)] = Stone::White;
+    let mut game = Game::new(goban);
+    game.play(Vec2::new(3, 3));
+    game.play(Vec2::new(6, 6));
     eframe::run_native(
         env!("CARGO_BIN_NAME"),
         eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::new(GomokuApp { goban }))),
+        Box::new(|_cc| Ok(Box::new(GomokuApp { game }))),
     )
 }
