@@ -3,7 +3,7 @@ mod args;
 use clap::Parser as _;
 use eframe::egui;
 use gomoku::{
-    board::{AnyGoban, Color, Game, Goban, Square},
+    board::{Color, Game, Snapshot},
     vec2::Vec2,
 };
 
@@ -11,6 +11,7 @@ use crate::args::Args;
 
 struct GomokuApp {
     game: Game,
+    snapshot: Snapshot,
 }
 
 const BOARD_FILL: egui::Color32 = egui::Color32::from_rgb(0xDC, 0xB3, 0x5C);
@@ -28,6 +29,8 @@ fn stone_color(color: Color) -> egui::Color32 {
 
 impl eframe::App for GomokuApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.snapshot.clear();
+        self.game.fill_snapshot(&mut self.snapshot);
         egui::Panel::right("toolbar")
             .frame(board_frame())
             .show(ui, |ui| {
@@ -44,18 +47,19 @@ impl eframe::App for GomokuApp {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
-                        for (i, played) in self.game.history().enumerate() {
-                            let mut text = egui::RichText::new(format!(
+                        for (i, played) in self.game.moves().iter().enumerate() {
+                            let text = egui::RichText::new(format!(
                                 "{:>3}. ({}, {})",
                                 i + 1,
-                                played.pos.x,
-                                played.pos.y
+                                played.x,
+                                played.y
                             ))
                             .monospace()
-                            .color(stone_color(played.color));
-                            if played.captured {
-                                text = text.underline();
-                            }
+                            .color(stone_color(if i % 2 == 0 {
+                                Color::Black
+                            } else {
+                                Color::White
+                            }));
                             ui.label(text);
                         }
                     });
@@ -71,7 +75,7 @@ impl eframe::App for GomokuApp {
                         ui.painter()
                             .circle_filled(rect.center(), 8.0, stone_color(color));
                         ui.label(
-                            egui::RichText::new(self.game.captured(color).to_string())
+                            egui::RichText::new(self.snapshot.captured(color).to_string())
                                 .monospace()
                                 .size(18.0)
                                 .color(stone_color(color)),
@@ -107,8 +111,6 @@ impl eframe::App for GomokuApp {
                     painter.line_segment([at(0, i), at(n - 1, i)], line);
                 }
 
-                let mut legal_moves = self.game.legal_moves();
-
                 if release_primary
                     && response.contains_pointer()
                     && let Some(p) = release_pos
@@ -120,12 +122,13 @@ impl eframe::App for GomokuApp {
 
                     if (0.0..=max).contains(&col) && (0.0..=max).contains(&row) {
                         let pos = Vec2::new(col as usize, row as usize);
-                        if legal_moves.contains(&pos) {
+                        if self.snapshot.is_move_legal(pos, self.game.turn()) {
                             self.game.play(pos);
-                            legal_moves = self.game.legal_moves();
                         }
                     }
                 }
+
+                let legal_moves = self.snapshot.legal_moves(self.game.turn());
 
                 // draw a small dot for every legal move
                 let dot = stone_color(self.game.turn()).gamma_multiply(0x88 as f32 / 255.0);
@@ -152,8 +155,8 @@ impl eframe::App for GomokuApp {
                     }
                 }
 
-                for (pos, stone) in self.game.iter() {
-                    if let Square::Stone(color) = stone {
+                for (pos, stone) in self.snapshot.iter() {
+                    if let Some(color) = stone {
                         painter.circle_filled(at(pos.x, pos.y), radius, stone_color(color));
                     }
                 }
@@ -163,18 +166,15 @@ impl eframe::App for GomokuApp {
 
 fn main() -> Result<(), eframe::Error> {
     let args = Args::parse();
-    let goban = match args.goban_size {
-        args::GobanSize::Goban9 => AnyGoban::Goban9(Box::new(Goban::empty())),
-        args::GobanSize::Goban13 => AnyGoban::Goban13(Box::new(Goban::empty())),
-        args::GobanSize::Goban15 => AnyGoban::Goban15(Box::new(Goban::empty())),
-        args::GobanSize::Goban19 => AnyGoban::Goban19(Box::new(Goban::empty())),
-    };
-    let mut game = Game::new(goban);
-    game.play(Vec2::new(3, 3));
-    game.play(Vec2::new(6, 6));
+    let game = Game::new(args.goban_size.size());
     eframe::run_native(
         env!("CARGO_BIN_NAME"),
         eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::new(GomokuApp { game }))),
+        Box::new(|_cc| {
+            Ok(Box::new(GomokuApp {
+                game,
+                snapshot: Snapshot::new(args.goban_size.size()),
+            }))
+        }),
     )
 }

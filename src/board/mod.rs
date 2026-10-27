@@ -1,7 +1,7 @@
 mod game;
-mod goban;
+mod snapshot;
 mod stone;
 
-pub use game::{Game, HistoryEntry};
-pub use goban::{AnyGoban, Goban};
-pub use stone::{Color, Square};
+pub use game::Game;
+pub use snapshot::{Iter, Snapshot};
+pub use stone::Color;

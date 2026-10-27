@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
     Black = 0,
     White = 1,
@@ -11,10 +11,4 @@ impl Color {
             Color::White => Color::Black,
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Square {
-    Empty,
-    Stone(Color),
 }

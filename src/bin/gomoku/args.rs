@@ -13,6 +13,17 @@ pub enum GobanSize {
     Goban19,
 }
 
+impl GobanSize {
+    pub fn size(&self) -> usize {
+        match self {
+            GobanSize::Goban9 => 9,
+            GobanSize::Goban13 => 13,
+            GobanSize::Goban15 => 15,
+            GobanSize::Goban19 => 19,
+        }
+    }
+}
+
 impl fmt::Display for GobanSize {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
