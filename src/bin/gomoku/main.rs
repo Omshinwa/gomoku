@@ -107,6 +107,8 @@ impl eframe::App for GomokuApp {
                     painter.line_segment([at(0, i), at(n - 1, i)], line);
                 }
 
+                let mut legal_moves = self.game.legal_moves();
+
                 if release_primary
                     && response.contains_pointer()
                     && let Some(p) = release_pos
@@ -118,11 +120,19 @@ impl eframe::App for GomokuApp {
 
                     if (0.0..=max).contains(&col) && (0.0..=max).contains(&row) {
                         let pos = Vec2::new(col as usize, row as usize);
-                        if self.game.stone(pos) == Square::Empty {
+                        if legal_moves.contains(&pos) {
                             self.game.play(pos);
+                            legal_moves = self.game.legal_moves();
                         }
                     }
                 }
+
+                // draw a small dot for every legal move
+                let dot = stone_color(self.game.turn()).gamma_multiply(0x88 as f32 / 255.0);
+                for &pos in &legal_moves {
+                    painter.circle_filled(at(pos.x, pos.y), radius * 0.2, dot);
+                }
+
                 if let Some(p) = response.hover_pos() {
                     let max = (n - 1) as f32;
 
@@ -132,7 +142,7 @@ impl eframe::App for GomokuApp {
                     // only preview on a valid, empty intersection
                     if (0.0..=max).contains(&col)
                         && (0.0..=max).contains(&row)
-                        && self.game.stone(Vec2::new(col as usize, row as usize)) == Square::Empty
+                        && legal_moves.contains(&Vec2::new(col as usize, row as usize))
                     {
                         painter.circle_filled(
                             at(col as usize, row as usize),

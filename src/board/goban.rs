@@ -16,13 +16,6 @@ impl<const N: usize> Goban<N> {
             next: Vec2::new(0, 0),
         }
     }
-
-    pub fn get(&self, pos: Vec2) -> Option<Square> {
-        if pos.x >= N || pos.y >= N {
-            return None;
-        }
-        Some(self[pos])
-    }
 }
 
 pub struct Iter<'a, const N: usize> {

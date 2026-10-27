@@ -3,6 +3,8 @@ use crate::{
     vec2::Vec2,
 };
 
+mod legality;
+
 struct HistoryMove {
     pos: Vec2,
     captures: Captures,
@@ -16,14 +18,8 @@ pub struct HistoryEntry {
     pub captured: bool,
 }
 
-pub struct Game {
-    goban: AnyGoban,
-    history: Vec<HistoryMove>,
-    turn: Color,
-    captured: [u8; 2],
-}
-
 const STONES_PER_CAPTURE: u8 = 2;
+const STONES_TO_WIN: u8 = 10; // 5 pairs
 
 pub const DIRECTIONS: [(isize, isize); 8] = [
     (-1, -1),
@@ -36,8 +32,8 @@ pub const DIRECTIONS: [(isize, isize); 8] = [
     (1, 1),
 ];
 
-/// Set of directions, as indices into [`DIRECTIONS`], in which a move captures
-/// a pair. Stored as a bitmask in `HistoryMove`.
+/// Bitmask of directions, as indices into [`DIRECTIONS`], in which a move captures
+/// a pair. Stored in `HistoryMove`.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 struct Captures(u8);
 
@@ -57,10 +53,19 @@ impl Captures {
             .filter(move |(i, _)| self.0 >> i & 1 == 1)
             .map(|(_, d)| d)
     }
+    // move | tells the closure to take its own copy of self instead of borrowing it.
+}
+
+pub struct Game {
+    goban: AnyGoban,
+    history: Vec<HistoryMove>,
+    turn: Color,
+    captured: [u8; 2],
 }
 
 impl Game {
-    /// `pos` offset by a signed direction, or `None` if that lands off the board.
+    /// `pos` offset by a signed direction
+    /// returns `None` if that lands off board
     fn offset(&self, pos: Vec2, d: (isize, isize)) -> Option<Vec2> {
         let next = pos.checked_add_signed(d)?;
         let n = self.goban.size();
@@ -77,7 +82,6 @@ impl Game {
     }
 
     pub fn play(&mut self, pos: Vec2) {
-        self.goban[pos] = Square::Stone(self.turn);
         let captures: Captures = self.get_captures(self.turn, pos);
         // do the capture
         for d in captures.iter() {
@@ -90,12 +94,19 @@ impl Game {
             }
             self.captured[self.turn as usize] += STONES_PER_CAPTURE;
         }
+        self.goban[pos] = Square::Stone(self.turn);
         self.history.push(HistoryMove { pos, captures });
         self.turn = self.turn.other();
     }
 
-    /// If by placing a stone at `pos`, what captures would it create?
+    /// If `player` places a stone at `pos`, which directions capture a pair?
+    /// Ignores whatever currently is at `pos`, caller ensures it's empty
     fn get_captures(&self, player: Color, pos: Vec2) -> Captures {
+        debug_assert!(
+            self.goban[pos] == Square::Empty,
+            "get_captures on an occupied square"
+        );
+
         let mut captures = Captures::default();
         'dir8: for (i, d) in DIRECTIONS.into_iter().enumerate() {
             let mut curr_pos = pos;
