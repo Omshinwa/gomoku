@@ -38,6 +38,13 @@ impl Game {
         !self.moves.is_empty()
     }
 
+    /// A new snapshot of the position, replaying every move.
+    pub fn to_snapshot(&self) -> Snapshot {
+        let mut snap = Snapshot::new(self.size);
+        self.fill_snapshot(&mut snap);
+        snap
+    }
+
     pub fn fill_snapshot(&self, snap: &mut Snapshot) {
         for (i, m) in self.moves.iter().enumerate() {
             snap.play(

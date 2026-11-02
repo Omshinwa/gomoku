@@ -12,6 +12,29 @@ use crate::args::Args;
 struct GomokuApp {
     game: Game,
     snapshot: Snapshot,
+    gps_input: String,
+    gps_error: Option<String>,
+}
+
+impl GomokuApp {
+    /// Replace the game with the position in `gps_input`.
+    fn load_gps(&mut self) {
+        match Game::from_gps(&self.gps_input) {
+            Ok(game) => {
+                // the loaded game can have another board size
+                self.snapshot = Snapshot::new(game.size());
+                self.game = game;
+                self.sync_gps();
+            }
+            Err(err) => self.gps_error = Some(err),
+        }
+    }
+
+    /// Show the current position in the GPS field.
+    fn sync_gps(&mut self) {
+        self.gps_input = self.game.to_gps();
+        self.gps_error = None;
+    }
 }
 
 const BOARD_FILL: egui::Color32 = egui::Color32::from_rgb(0xDC, 0xB3, 0x5C);
@@ -39,6 +62,57 @@ impl eframe::App for GomokuApp {
                     .clicked()
                 {
                     self.game.undo();
+                    self.sync_gps();
+                }
+
+                ui.separator();
+
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.gps_input)
+                        .hint_text("GPS")
+                        .desired_width(140.0),
+                );
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)); // check if we pressed ENTER in the text field -> will trigger load_gps
+
+                ui.horizontal(|ui| {
+                    if ui.button("Load").clicked() || entered {
+                        self.load_gps();
+                    }
+                    if ui.button("Paste").clicked() {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        ui.ctx().request_repaint(); // redraw
+                    }
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(self.game.to_gps());
+                    }
+                });
+
+                // a paste anywhere in the window (Cmd+V or the Paste button) loads it
+                let pasted = ui.input(|i| {
+                    i.events.iter().find_map(|event| match event {
+                        egui::Event::Paste(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(text) = pasted {
+                    self.gps_input = text.trim().to_string();
+                    self.load_gps();
+                }
+
+                // Cmd+C anywhere in the window copies the position,
+                // unless the GPS field has focus: then it copies the selected text as usual
+                let copied = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .any(|event| matches!(event, egui::Event::Copy))
+                });
+                if copied && !ui.ctx().text_edit_focused() {
+                    ui.ctx().copy_text(self.game.to_gps());
+                }
+
+                if let Some(err) = &self.gps_error {
+                    ui.colored_label(egui::Color32::DARK_RED, err);
                 }
 
                 ui.separator();
@@ -124,6 +198,7 @@ impl eframe::App for GomokuApp {
                         let pos = Vec2::new(col as usize, row as usize);
                         if self.snapshot.is_move_legal(pos, self.game.turn()) {
                             self.game.play(pos);
+                            self.sync_gps();
                         }
                     }
                 }
@@ -172,8 +247,10 @@ fn main() -> Result<(), eframe::Error> {
         eframe::NativeOptions::default(),
         Box::new(|_cc| {
             Ok(Box::new(GomokuApp {
+                gps_input: game.to_gps(),
                 game,
                 snapshot: Snapshot::new(args.goban_size.size()),
+                gps_error: None,
             }))
         }),
     )

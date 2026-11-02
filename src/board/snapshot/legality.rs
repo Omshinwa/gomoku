@@ -196,3 +196,87 @@ impl Snapshot {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+
+    use crate::board::{Color, Game};
+    use crate::vec2::Vec2;
+
+    #[test]
+    fn double_three_is_allowed_when_it_captures() {
+        // black (7, 7) makes free threes on row 7 and column 7,
+        // and captures the white pair (8, 8), (9, 9) against (10, 10)
+        let game = Game::from_gps("15 110,128,111,144,82,0,97,14,160,210").unwrap();
+        let snapshot = game.to_snapshot();
+        let double_three = Vec2::new(7, 7);
+
+        assert!(snapshot.is_double_three(Color::Black, double_three));
+        assert!(snapshot.legal_moves(Color::Black).contains(&double_three));
+    }
+
+    #[test]
+    fn five_only_allows_the_capture_that_breaks_it() {
+        // black five on row 7, (3, 7) to (7, 7), the last move.
+        // (7, 6) takes (7, 7), (7, 8) out of it,
+        // (10, 2) takes a pair that is not part of it
+        let game =
+            Game::from_gps("15 127,142,41,43,42,0,108,14,109,210,110,224,111,7,112").unwrap();
+        let move_list = game.to_snapshot().legal_moves(game.turn());
+
+        assert!(!move_list.contains(&Vec2::new(10, 2)));
+        assert_eq!(move_list, vec![Vec2::new(7, 6)]);
+    }
+
+    #[test]
+    fn five_allows_a_capture_that_reaches_ten() {
+        // currently only when they can reach 10 are they allowed
+        let game = Game::from_gps(
+            "15 1,0,2,3,31,30,32,33,61,60,62,63,91,90,92,93,206,208,207,14,155,224,156,119,157,10,158,217,159",
+        )
+        .unwrap();
+        let snapshot = game.to_snapshot();
+        assert_eq!(snapshot.captured(Color::White), 8);
+
+        let move_list = snapshot.legal_moves(game.turn());
+        assert_eq!(move_list, vec![Vec2::new(10, 13)]);
+    }
+
+    #[test]
+    fn two_fives_need_a_capture_that_breaks_both() {
+        let game = Game::from_gps(
+            "15 125,140,128,144,108,0,109,14,110,210,111,224,52,12,67,180,82,212,97,194,112",
+        )
+        .unwrap();
+        let move_list = game.to_snapshot().legal_moves(game.turn());
+
+        assert!(!move_list.contains(&Vec2::new(5, 6)));
+        assert_eq!(move_list, vec![Vec2::new(6, 6)]);
+    }
+
+    /// FIXME: not implemented yet, fails for now
+    #[test]
+    fn cannot_move_into_a_capture() {
+        let game = Game::from_gps("15 109,110,112,0,224").unwrap();
+        let move_list = game.to_snapshot().legal_moves(game.turn());
+
+        assert!(!move_list.contains(&Vec2::new(6, 7)));
+        assert!(move_list.contains(&Vec2::new(10, 10)));
+    }
+
+    #[test]
+    fn no_double_three() {
+        let game = Game::from_gps("15 81,86,96,70,112,55,113,56").unwrap();
+
+        let snapshot = game.to_snapshot();
+        let move_list = snapshot.legal_moves(game.turn());
+        let normal_move = Vec2::new(5, 7);
+        let double_free = Vec2::new(6, 7);
+        assert!(!move_list.contains(&double_free));
+        assert!(move_list.contains(&normal_move));
+        let move_list = snapshot.legal_moves(game.turn().other());
+        let double_free = Vec2::new(9, 3);
+        assert!(!move_list.contains(&double_free));
+        assert!(move_list.contains(&normal_move));
+    }
+}
