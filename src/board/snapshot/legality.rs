@@ -4,6 +4,9 @@
 //!     * less than 10 stones captured
 //!     * if there's already 5 aligned, the move capture them
 //!     * it doesnt create two 'free-threes' (unless if it's a capture)
+//!     * it doesnt move into a capture: O X X O where one X is the new stone.
+//!       No exception for a capture or for answering a five, unless the move's
+//!       own captures break every such pattern
 //!
 //! A free-three is defined as a pattern one move away from _XXXX_.
 //! All Free three move pattern:
@@ -131,6 +134,25 @@ impl Snapshot {
             >= 2
     }
 
+    /// Would `player` at `pos` be sandwiched once its own captures are off the board?
+    fn is_moving_into_capture(&self, player: Color, pos: Vec2) -> bool {
+        let them = Some(player.other());
+        let connections = self.compute_move(pos, player).connections;
+        let removed = self.get_captures_pos(player, pos);
+        let end = |i: usize| {
+            let (dx, dy) = DIRECTIONS[i];
+            let k = connections[i] as isize + 1;
+            self.offset(pos, (dx * k, dy * k))
+                .filter(|p| !removed.contains(p))
+                .and_then(|p| self[p])
+        };
+        (0..4).any(|i| {
+            connections[i] + connections[i + 4] + 1 == STONES_PER_CAPTURE
+                && end(i) == them
+                && end(i + 4) == them
+        })
+    }
+
     /// Convert .get_captures() to the position of the captures
     fn get_captures_pos(&self, player: Color, pos: Vec2) -> Vec<Vec2> {
         self.get_captures(player, pos)
@@ -175,21 +197,22 @@ impl Snapshot {
         {
             return Vec::new();
         }
+        // moving into a capture is never legal, whatever comes next
+        let candidates = self
+            .iter()
+            .filter(|&(_, sq)| sq.is_none())
+            .map(|(pos, _)| pos)
+            .filter(|&pos| !self.is_moving_into_capture(color, pos));
         if let Some(last) = self.last
             && last.is_winning()
         {
             // must be captures that save the game
-            return self
-                .iter()
-                .filter(|&(_, sq)| sq.is_none())
-                .map(|(pos, _)| pos)
+            return candidates
                 .filter(|&pos| self.breaks_fives(last, color, pos))
                 .collect();
         }
         // else, only keep the moves that are non double three
-        self.iter()
-            .filter(|&(_, sq)| sq.is_none())
-            .map(|(pos, _)| pos)
+        candidates
             .filter(|&pos| {
                 !self.get_captures(color, pos).is_empty() || !self.is_double_three(color, pos)
             })
@@ -254,7 +277,6 @@ mod tests {
         assert_eq!(move_list, vec![Vec2::new(6, 6)]);
     }
 
-    /// FIXME: not implemented yet, fails for now
     #[test]
     fn cannot_move_into_a_capture() {
         let game = Game::from_gps("15 109,110,112,0,224").unwrap();
@@ -262,6 +284,49 @@ mod tests {
 
         assert!(!move_list.contains(&Vec2::new(6, 7)));
         assert!(move_list.contains(&Vec2::new(10, 10)));
+    }
+
+    #[test]
+    fn capturing_elsewhere_does_not_allow_moving_into_a_capture() {
+        // white (6, 7) lands between black (4, 7) and (7, 7) next to white (5, 7);
+        // its capture of (6, 8), (6, 9) leaves both of them on the board
+        let game = Game::from_gps("15 109,110,112,156,126,0,141").unwrap();
+        let snapshot = game.to_snapshot();
+        let sandwiched = Vec2::new(6, 7);
+
+        assert!(!snapshot.get_captures(Color::White, sandwiched).is_empty());
+        assert!(!snapshot.legal_moves(Color::White).contains(&sandwiched));
+    }
+
+    #[test]
+    fn can_move_into_a_capture_by_capturing_a_flanker() {
+        // white (6, 7) lands between black (4, 7) and (7, 7) next to white (5, 7),
+        // and captures (7, 7), (8, 7) against (9, 7)
+        let game = Game::from_gps("15 109,110,112,114,113").unwrap();
+        let move_list = game.to_snapshot().legal_moves(game.turn());
+
+        assert!(move_list.contains(&Vec2::new(6, 7)));
+    }
+
+    #[test]
+    fn every_sandwich_has_to_be_broken() {
+        // same capture, but column 6 still has black (6, 6) and (6, 9)
+        // around white (6, 7), (6, 8)
+        let game = Game::from_gps("15 109,110,112,114,113,126,96,0,141").unwrap();
+        let move_list = game.to_snapshot().legal_moves(game.turn());
+
+        assert!(!move_list.contains(&Vec2::new(6, 7)));
+    }
+
+    #[test]
+    fn cannot_answer_a_five_by_moving_into_a_capture() {
+        // white (7, 6) would take (7, 7), (7, 8) out of the five on row 7,
+        // but lands between black (6, 6) and (9, 6) next to white (8, 6)
+        let game =
+            Game::from_gps("15 127,142,96,98,99,0,108,14,109,210,110,224,111,7,112").unwrap();
+        let move_list = game.to_snapshot().legal_moves(game.turn());
+
+        assert!(move_list.is_empty());
     }
 
     #[test]
