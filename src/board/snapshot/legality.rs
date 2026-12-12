@@ -161,7 +161,7 @@ impl Snapshot {
             return true;
         }
         // recompute the alignment with the captured stones taken off the board
-        !self.five_survives(last, color.other(), &removed)
+        !self.five_survives(last, &removed)
     }
 
     /// Generate all legal moves

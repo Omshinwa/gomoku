@@ -62,37 +62,31 @@ impl Snapshot {
         self.last = None;
     }
 
-    /// Stones contiguous with `pos` along `dir`, treating `removed` as empty.
-    fn run_len(&self, pos: Vec2, dir: (isize, isize), color: Color, removed: &[Vec2]) -> u8 {
-        let mut len = 0;
-        let mut cur = pos;
-        while let Some(next) = self.offset(cur, dir) {
-            if removed.contains(&next) || self[next] != Some(color) {
-                break;
-            }
-            len += 1;
-            cur = next;
-        }
-        len
-    }
-
     /// Would the alignment through `last.pos` still be five if `removed` were
     /// taken off the board?
     ///
-    /// Recomputed from the board rather than from [`Move::connections`], so a
-    /// capture that takes the five maker itself needs no special case: the two
-    /// sides then stop meeting, and only the longer of them can still be five.
-    pub fn five_survives(&self, last: Move, color: Color, removed: &[Vec2]) -> bool {
-        let maker_taken = removed.contains(&last.pos);
+    /// Walks the run [`Move::connections`] recorded on each axis, counting the
+    /// longest stretch that `removed` leaves unbroken. A capture that takes the
+    /// five maker itself needs no special case: it is just a gap in the walk.
+    pub fn five_survives(&self, last: Move, removed: &[Vec2]) -> bool {
         (0..4).any(|i| {
             let (dx, dy) = DIRECTIONS[i];
-            let before = self.run_len(last.pos, (dx, dy), color, removed);
-            let after = self.run_len(last.pos, (-dx, -dy), color, removed);
-            if maker_taken {
-                before.max(after) >= 5
-            } else {
-                before + after + 1 >= 5
+            // the run is last.pos + k * (dx, dy), for k in -back..=fwd
+            let back = last.connections[i + 4] as isize;
+            let fwd = last.connections[i] as isize;
+            let (mut best, mut cur) = (0, 0);
+            for k in -back..=fwd {
+                let p = self
+                    .offset(last.pos, (dx * k, dy * k))
+                    .expect("the run was walked on the board");
+                if removed.contains(&p) {
+                    cur = 0;
+                } else {
+                    cur += 1;
+                    best = best.max(cur);
+                }
             }
+            best >= 5
         })
     }
 }
@@ -149,7 +143,7 @@ impl ops::IndexMut<Vec2> for Snapshot {
 }
 
 impl Snapshot {
-    pub fn is_move_legal(&mut self, pos: Vec2, color: Color) -> bool {
+    pub fn is_move_legal(&self, pos: Vec2, color: Color) -> bool {
         // FIXME: improve
         self.legal_moves(color).contains(&pos)
     }
@@ -219,7 +213,7 @@ mod tests {
         let snap = five();
         let last = snap.last.unwrap();
 
-        assert!(snap.five_survives(last, Color::Black, &[Vec2::new(8, 8)]));
+        assert!(snap.five_survives(last, &[Vec2::new(8, 8)]));
     }
 
     #[test]
@@ -240,7 +234,7 @@ mod tests {
         let last = snap.last.unwrap();
         let captured = [Vec2::new(4, 5), Vec2::new(4, 4)];
 
-        assert!(!snap.five_survives(last, Color::Black, &captured));
+        assert!(!snap.five_survives(last, &captured));
     }
 
     #[test]
@@ -261,6 +255,6 @@ mod tests {
         let last = snap.last.unwrap();
         let captured = [Vec2::new(5, 5), Vec2::new(5, 4)];
 
-        assert!(snap.five_survives(last, Color::Black, &captured));
+        assert!(snap.five_survives(last, &captured));
     }
 }

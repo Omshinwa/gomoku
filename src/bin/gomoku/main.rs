@@ -52,7 +52,6 @@ fn stone_color(color: Color) -> egui::Color32 {
 
 impl eframe::App for GomokuApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.snapshot.clear();
         self.game.fill_snapshot(&mut self.snapshot);
         egui::Panel::right("toolbar")
             .frame(board_frame())

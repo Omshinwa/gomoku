@@ -45,7 +45,10 @@ impl Game {
         snap
     }
 
+    /// Replays every move into `snap`, reusing its buffer instead of
+    /// allocating a new one.
     pub fn fill_snapshot(&self, snap: &mut Snapshot) {
+        snap.clear();
         for (i, m) in self.moves.iter().enumerate() {
             snap.play(
                 *m,
