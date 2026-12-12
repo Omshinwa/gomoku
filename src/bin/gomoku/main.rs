@@ -2,10 +2,7 @@ mod args;
 
 use clap::Parser as _;
 use eframe::egui;
-use gomoku::{
-    board::{Color, Game, Snapshot},
-    vec2::Vec2,
-};
+use gomoku::board::{Color, Game, Snapshot};
 
 use crate::args::Args;
 
@@ -120,12 +117,13 @@ impl eframe::App for GomokuApp {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
+                        let n = self.game.size();
                         for (i, played) in self.game.moves().iter().enumerate() {
                             let text = egui::RichText::new(format!(
                                 "{:>3}. ({}, {})",
                                 i + 1,
-                                played.x,
-                                played.y
+                                played % n,
+                                played / n
                             ))
                             .monospace()
                             .color(stone_color(if i % 2 == 0 {
@@ -194,7 +192,7 @@ impl eframe::App for GomokuApp {
                     let row = ((p.y - board.min.y) / step).round();
 
                     if (0.0..=max).contains(&col) && (0.0..=max).contains(&row) {
-                        let pos = Vec2::new(col as usize, row as usize);
+                        let pos = row as usize * n + col as usize;
                         if self.snapshot.is_move_legal(pos, self.game.turn()) {
                             self.game.play(pos);
                             self.sync_gps();
@@ -207,7 +205,7 @@ impl eframe::App for GomokuApp {
                 // draw a small dot for every legal move
                 let dot = stone_color(self.game.turn()).gamma_multiply(0x88 as f32 / 255.0);
                 for &pos in &legal_moves {
-                    painter.circle_filled(at(pos.x, pos.y), radius * 0.2, dot);
+                    painter.circle_filled(at(pos % n, pos / n), radius * 0.2, dot);
                 }
 
                 if let Some(p) = response.hover_pos() {
@@ -219,7 +217,7 @@ impl eframe::App for GomokuApp {
                     // only preview on a valid, empty intersection
                     if (0.0..=max).contains(&col)
                         && (0.0..=max).contains(&row)
-                        && legal_moves.contains(&Vec2::new(col as usize, row as usize))
+                        && legal_moves.contains(&(row as usize * n + col as usize))
                     {
                         painter.circle_filled(
                             at(col as usize, row as usize),
@@ -231,7 +229,7 @@ impl eframe::App for GomokuApp {
 
                 for (pos, stone) in self.snapshot.iter() {
                     if let Some(color) = stone {
-                        painter.circle_filled(at(pos.x, pos.y), radius, stone_color(color));
+                        painter.circle_filled(at(pos % n, pos / n), radius, stone_color(color));
                     }
                 }
             });

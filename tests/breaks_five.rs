@@ -1,13 +1,17 @@
 //! Endgame capture: a five only stands if the opponent cannot break it by
 //! capturing a pair.
 
-use gomoku::board::{Color, Snapshot};
-use gomoku::vec2::Vec2;
+use gomoku::board::{Color, Pos, Snapshot};
+
+/// The square at column `x`, row `y` of a `size` x `size` goban.
+fn at(size: usize, x: usize, y: usize) -> Pos {
+    y * size + x
+}
 
 fn board(size: usize, moves: &[((usize, usize), Color)]) -> Snapshot {
     let mut snap = Snapshot::new(size);
     for &((x, y), color) in moves {
-        snap.play(Vec2::new(x, y), color);
+        snap.play(at(size, x, y), color);
     }
     snap
 }
@@ -37,16 +41,16 @@ fn a_capture_can_take_a_stone_out_of_a_five() {
     let legal = snap.legal_moves(Color::White);
     assert_eq!(
         legal,
-        vec![Vec2::new(9, 12)],
+        vec![at(19, 9, 12)],
         "only the capture that breaks the five is left"
     );
 
-    snap.play(Vec2::new(9, 12), Color::White);
+    snap.play(at(19, 9, 12), Color::White);
 
     assert_eq!(snap.captured(Color::White), 2);
-    assert_eq!(snap[Vec2::new(9, 10)], None);
-    assert_eq!(snap[Vec2::new(9, 11)], None);
-    assert_eq!(snap[Vec2::new(8, 10)], Some(Color::Black));
+    assert_eq!(snap[at(19, 9, 10)], None);
+    assert_eq!(snap[at(19, 9, 11)], None);
+    assert_eq!(snap[at(19, 8, 10)], Some(Color::Black));
     assert!(
         !snap.legal_moves(Color::Black).is_empty(),
         "with the five broken, play carries on"
@@ -79,7 +83,7 @@ fn a_capture_that_leaves_the_five_intact_does_not_save_it() {
     let legal = snap.legal_moves(Color::White);
 
     assert!(
-        !legal.contains(&Vec2::new(5, 5)),
+        !legal.contains(&at(19, 5, 5)),
         "capturing (6, 6) and (7, 7) does not touch the five"
     );
     assert!(legal.is_empty(), "no move saves the game, got {legal:?}");
@@ -111,7 +115,7 @@ fn taking_one_stone_off_a_six_still_leaves_a_five() {
     let legal = snap.legal_moves(Color::White);
 
     assert!(
-        !legal.contains(&Vec2::new(5, 7)),
+        !legal.contains(&at(19, 5, 7)),
         "removing (5, 6) and (5, 5) leaves five stones on the row"
     );
     assert!(legal.is_empty(), "no move saves the game, got {legal:?}");
@@ -150,7 +154,7 @@ fn a_capture_stays_legal_when_no_five_is_on_the_board() {
     let legal = snap.legal_moves(Color::White);
 
     assert!(
-        legal.contains(&Vec2::new(0, 0)),
+        legal.contains(&at(9, 0, 0)),
         "capturing moves stay legal when no five is on the board"
     );
 }
@@ -202,11 +206,11 @@ fn the_capture_that_reaches_ten_is_still_legal() {
 
     let legal = snap.legal_moves(Color::Black);
     assert!(
-        legal.contains(&Vec2::new(0, 8)),
+        legal.contains(&at(9, 0, 8)),
         "the tenth capture must still be offered, got {legal:?}"
     );
 
-    snap.play(Vec2::new(0, 8), Color::Black);
+    snap.play(at(9, 0, 8), Color::Black);
     assert_eq!(snap.captured(Color::Black), 10);
     assert!(snap.legal_moves(Color::White).is_empty());
 }

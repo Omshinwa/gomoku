@@ -2,14 +2,11 @@ mod legality;
 
 use std::ops;
 
-use crate::{
-    board::{Color, game::STONES_PER_CAPTURE, snapshot::legality::DIRECTIONS},
-    vec2::Vec2,
-};
+use crate::board::{Color, Pos};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Move {
-    pos: Vec2,
+    pos: Pos,
     connections: [u8; 8],
 }
 
@@ -35,11 +32,9 @@ impl Snapshot {
             last: None,
         }
     }
-    pub fn iter(&self) -> Iter<'_> {
-        Iter {
-            snapshot: self,
-            next: Default::default(),
-        }
+
+    pub fn iter(&self) -> impl Iterator<Item = (Pos, Option<Color>)> + '_ {
+        self.goban.iter().copied().enumerate()
     }
 
     pub fn captured(&self, color: Color) -> usize {
@@ -62,22 +57,45 @@ impl Snapshot {
         self.last = None;
     }
 
+    /// The eight steps to a neighbour, clockwise from up.
+    /// `[i + 4]` is the opposite of `[i]`, so the first four are the four
+    /// lines through a square.
+    fn directions(&self) -> [isize; 8] {
+        let n = self.size as isize;
+        [-n, 1 - n, 1, n + 1, n, n - 1, -1, -n - 1]
+    }
+
+    /// `pos` moved one step `d`, `None` if that lands off board
+    fn offset(&self, pos: Pos, d: isize) -> Option<Pos> {
+        let next = pos.checked_add_signed(d)?;
+        // a step off the left or right edge wraps to the other side of the
+        // board: the column jumps by `size - 1` instead of at most 1
+        let wrapped = (next % self.size).abs_diff(pos % self.size) > 1;
+        (next < self.goban.len() && !wrapped).then_some(next)
+    }
+
+    /// The squares from `pos` (excluded) stepping `d`, up to the edge.
+    fn ray(&self, pos: Pos, d: isize) -> impl Iterator<Item = Pos> + '_ {
+        std::iter::successors(self.offset(pos, d), move |&p| self.offset(p, d))
+    }
+
     /// Would the alignment through `last.pos` still be five if `removed` were
     /// taken off the board?
     ///
     /// Walks the run [`Move::connections`] recorded on each axis, counting the
     /// longest stretch that `removed` leaves unbroken. A capture that takes the
     /// five maker itself needs no special case: it is just a gap in the walk.
-    pub fn five_survives(&self, last: Move, removed: &[Vec2]) -> bool {
+    pub fn five_survives(&self, last: Move, removed: &[Pos]) -> bool {
+        let dirs = self.directions();
         (0..4).any(|i| {
-            let (dx, dy) = DIRECTIONS[i];
-            // the run is last.pos + k * (dx, dy), for k in -back..=fwd
+            // the run is last.pos + k * dirs[i], for k in -back..=fwd
             let back = last.connections[i + 4] as isize;
             let fwd = last.connections[i] as isize;
             let (mut best, mut cur) = (0, 0);
             for k in -back..=fwd {
-                let p = self
-                    .offset(last.pos, (dx * k, dy * k))
+                let p = last
+                    .pos
+                    .checked_add_signed(dirs[i] * k)
                     .expect("the run was walked on the board");
                 if removed.contains(&p) {
                     cur = 0;
@@ -91,94 +109,43 @@ impl Snapshot {
     }
 }
 
-pub struct Iter<'a> {
-    snapshot: &'a Snapshot,
-    next: Vec2,
-}
-
-impl Iterator for Iter<'_> {
-    type Item = (Vec2, Option<Color>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next.x == self.snapshot.size {
-            self.next.x = 0;
-            self.next.y += 1;
-        }
-        if self.next.y == self.snapshot.size {
-            return None;
-        }
-        let current = self.next;
-        self.next.x += 1;
-        Some((
-            current,
-            self.snapshot.goban[current.y * self.snapshot.size + current.x],
-        ))
-    }
-}
-
-impl ops::Index<usize> for Snapshot {
+impl ops::Index<Pos> for Snapshot {
     type Output = Option<Color>;
-    fn index(&self, i: usize) -> &Self::Output {
-        &self.goban[i]
+    fn index(&self, pos: Pos) -> &Self::Output {
+        &self.goban[pos]
     }
 }
 
-impl ops::IndexMut<usize> for Snapshot {
-    fn index_mut(&mut self, i: usize) -> &mut Self::Output {
-        &mut self.goban[i]
-    }
-}
-
-impl ops::Index<Vec2> for Snapshot {
-    type Output = Option<Color>;
-    fn index(&self, i: Vec2) -> &Self::Output {
-        &self.goban[i.y * self.size + i.x]
-    }
-}
-
-impl ops::IndexMut<Vec2> for Snapshot {
-    fn index_mut(&mut self, i: Vec2) -> &mut Self::Output {
-        &mut self.goban[i.y * self.size + i.x]
+impl ops::IndexMut<Pos> for Snapshot {
+    fn index_mut(&mut self, pos: Pos) -> &mut Self::Output {
+        &mut self.goban[pos]
     }
 }
 
 impl Snapshot {
-    pub fn is_move_legal(&self, pos: Vec2, color: Color) -> bool {
+    pub fn is_move_legal(&self, pos: Pos, color: Color) -> bool {
         // FIXME: improve
         self.legal_moves(color).contains(&pos)
     }
 
-    fn compute_move(&self, pos: Vec2, color: Color) -> Move {
+    fn compute_move(&self, pos: Pos, color: Color) -> Move {
         Move {
             pos,
-            connections: DIRECTIONS.map(|dir| {
-                let mut len = 0;
-                let mut cur = pos;
-                while let Some(next) = self.offset(cur, dir)
-                    && self[next] == Some(color)
-                {
-                    len += 1;
-                    cur = next;
-                }
-                len
+            connections: self.directions().map(|d| {
+                self.ray(pos, d)
+                    .take_while(|&p| self[p] == Some(color))
+                    .count() as u8
             }),
         }
     }
 
-    pub fn play(&mut self, pos: Vec2, color: Color) {
+    pub fn play(&mut self, pos: Pos, color: Color) {
         self.last = Some(self.compute_move(pos, color));
-        let captures = self.get_captures(color, pos);
-        // do the capture
-        for d in captures.iter() {
-            let mut pos_tmp = pos;
-            for _ in 0..STONES_PER_CAPTURE {
-                pos_tmp = self
-                    .offset(pos_tmp, d)
-                    .expect("capture direction was bounds-checked");
-                self[pos_tmp] = None;
-            }
-            *self.captured_mut(color) += STONES_PER_CAPTURE as usize;
+        let captured = self.get_captures(color, pos);
+        for &p in &captured {
+            self[p] = None;
         }
+        *self.captured_mut(color) += captured.len();
         self[pos] = Some(color);
     }
 }
@@ -187,25 +154,28 @@ impl Snapshot {
 mod tests {
     use super::*;
 
-    fn snapshot(size: usize, moves: &[((usize, usize), Color)]) -> Snapshot {
-        let mut snap = Snapshot::new(size);
+    const SIZE: usize = 9;
+
+    fn at(x: usize, y: usize) -> Pos {
+        y * SIZE + x
+    }
+
+    fn snapshot(moves: &[((usize, usize), Color)]) -> Snapshot {
+        let mut snap = Snapshot::new(SIZE);
         for &((x, y), color) in moves {
-            snap.play(Vec2::new(x, y), color);
+            snap.play(at(x, y), color);
         }
         snap
     }
 
     fn five() -> Snapshot {
-        snapshot(
-            9,
-            &[
-                ((0, 4), Color::Black),
-                ((1, 4), Color::Black),
-                ((2, 4), Color::Black),
-                ((3, 4), Color::Black),
-                ((4, 4), Color::Black),
-            ],
-        )
+        snapshot(&[
+            ((0, 4), Color::Black),
+            ((1, 4), Color::Black),
+            ((2, 4), Color::Black),
+            ((3, 4), Color::Black),
+            ((4, 4), Color::Black),
+        ])
     }
 
     #[test]
@@ -213,48 +183,81 @@ mod tests {
         let snap = five();
         let last = snap.last.unwrap();
 
-        assert!(snap.five_survives(last, &[Vec2::new(8, 8)]));
+        assert!(snap.five_survives(last, &[at(8, 8)]));
     }
 
     #[test]
     fn taking_the_five_maker_itself_breaks_the_five() {
         // black stone above the five maker, white behind it
-        let snap = snapshot(
-            9,
-            &[
-                ((4, 5), Color::Black),
-                ((4, 3), Color::White),
-                ((0, 4), Color::Black),
-                ((1, 4), Color::Black),
-                ((2, 4), Color::Black),
-                ((3, 4), Color::Black),
-                ((4, 4), Color::Black),
-            ],
-        );
+        let snap = snapshot(&[
+            ((4, 5), Color::Black),
+            ((4, 3), Color::White),
+            ((0, 4), Color::Black),
+            ((1, 4), Color::Black),
+            ((2, 4), Color::Black),
+            ((3, 4), Color::Black),
+            ((4, 4), Color::Black),
+        ]);
         let last = snap.last.unwrap();
-        let captured = [Vec2::new(4, 5), Vec2::new(4, 4)];
+        let captured = [at(4, 5), at(4, 4)];
 
         assert!(!snap.five_survives(last, &captured));
     }
 
     #[test]
     fn taking_the_end_off_a_six_still_leaves_a_five() {
-        let snap = snapshot(
-            9,
-            &[
-                ((5, 5), Color::Black),
-                ((5, 3), Color::White),
-                ((0, 4), Color::Black),
-                ((1, 4), Color::Black),
-                ((2, 4), Color::Black),
-                ((3, 4), Color::Black),
-                ((4, 4), Color::Black),
-                ((5, 4), Color::Black),
-            ],
-        );
+        let snap = snapshot(&[
+            ((5, 5), Color::Black),
+            ((5, 3), Color::White),
+            ((0, 4), Color::Black),
+            ((1, 4), Color::Black),
+            ((2, 4), Color::Black),
+            ((3, 4), Color::Black),
+            ((4, 4), Color::Black),
+            ((5, 4), Color::Black),
+        ]);
         let last = snap.last.unwrap();
-        let captured = [Vec2::new(5, 5), Vec2::new(5, 4)];
+        let captured = [at(5, 5), at(5, 4)];
 
         assert!(snap.five_survives(last, &captured));
+    }
+
+    #[test]
+    fn steps_do_not_wrap_around_the_edges() {
+        let snap = Snapshot::new(SIZE);
+        let [
+            up,
+            up_right,
+            right,
+            down_right,
+            down,
+            down_left,
+            left,
+            up_left,
+        ] = snap.directions();
+
+        assert_eq!(snap.offset(at(8, 3), right), None);
+        assert_eq!(snap.offset(at(8, 3), up_right), None);
+        assert_eq!(snap.offset(at(8, 3), down_right), None);
+        assert_eq!(snap.offset(at(0, 3), left), None);
+        assert_eq!(snap.offset(at(0, 3), up_left), None);
+        assert_eq!(snap.offset(at(0, 3), down_left), None);
+        assert_eq!(snap.offset(at(3, 0), up), None);
+        assert_eq!(snap.offset(at(3, 8), down), None);
+        assert_eq!(snap.offset(at(3, 3), down_left), Some(at(2, 4)));
+    }
+
+    #[test]
+    fn a_line_split_over_two_rows_is_not_a_five() {
+        // the end of row 0 and the start of row 1 follow each other in the goban
+        let snap = snapshot(&[
+            ((6, 0), Color::Black),
+            ((7, 0), Color::Black),
+            ((8, 0), Color::Black),
+            ((0, 1), Color::Black),
+            ((1, 1), Color::Black),
+        ]);
+
+        assert!(!snap.last.unwrap().is_winning());
     }
 }

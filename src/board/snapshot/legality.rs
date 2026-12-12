@@ -16,101 +16,47 @@
 //! currently, if there's 5 in a row, i test all 361 squares if it could
 //! save the game, could be optimized? within 2 squares of a five stone
 
-use crate::{
-    board::{
-        Color,
-        game::{STONES_PER_CAPTURE, STONES_TO_WIN},
-        snapshot::{Move, Snapshot},
-    },
-    vec2::Vec2,
+use crate::board::{
+    Color, Pos,
+    game::STONES_TO_WIN,
+    snapshot::{Move, Snapshot},
 };
 
-/// The four lines through a point; each is walked both ways.
-const AXES: [(isize, isize); 4] = [(1, 0), (0, 1), (1, 1), (1, -1)];
-
-pub const DIRECTIONS: [(isize, isize); 8] = [
-    (0, -1),
-    (1, -1),
-    (1, 0),
-    (1, 1),
-    (0, 1),
-    (-1, 1),
-    (-1, 0),
-    (-1, -1),
-];
-
-/// Bitmask of directions, as indices into [`DIRECTIONS`], in which a move captures
-/// a pair. Stored in `HistoryMove`.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub struct Captures(u8);
-
-impl Captures {
-    fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    fn insert(&mut self, dir: usize) {
-        self.0 |= 1 << dir;
-    }
-
-    pub fn iter(self) -> impl Iterator<Item = (isize, isize)> {
-        DIRECTIONS
-            .into_iter()
-            .enumerate()
-            .filter(move |(i, _)| self.0 >> i & 1 == 1)
-            .map(|(_, d)| d)
-    }
-}
-
 impl Snapshot {
-    /// If `player` places a stone at `pos`, which directions capture a pair?
+    /// If `player` places a stone at `pos`, which stones does it capture?
     /// Ignores whatever currently is at `pos`, caller ensures it's empty
-    pub fn get_captures(&self, player: Color, pos: Vec2) -> Captures {
+    pub fn get_captures(&self, player: Color, pos: Pos) -> Vec<Pos> {
         debug_assert!(self[pos].is_none(), "get_captures on an occupied square");
 
-        let mut captures = Captures::default();
-        'dir8: for (i, d) in DIRECTIONS.into_iter().enumerate() {
-            let mut curr_pos = pos;
-            // stones in the middle should be the opposite color
-            for _ in 0..STONES_PER_CAPTURE {
-                let Some(next) = self.offset(curr_pos, d) else {
-                    continue 'dir8; // ran off the board: no capture this way
-                };
-                curr_pos = next;
-                if self[curr_pos] != Some(player.other()) {
-                    continue 'dir8;
-                }
+        let them = Some(player.other());
+        let mut captured = Vec::new();
+        for d in self.directions() {
+            let mut ray = self.ray(pos, d);
+            // a pair of theirs, closed by one of ours
+            if let (Some(a), Some(b), Some(end)) = (ray.next(), ray.next(), ray.next())
+                && self[a] == them
+                && self[b] == them
+                && self[end] == Some(player)
+            {
+                captured.extend([a, b]);
             }
-            // then the last stone should be the player's color
-            let Some(next) = self.offset(curr_pos, d) else {
-                continue 'dir8; // ran off the board: no capture this way
-            };
-            if self[next] != Some(player) {
-                continue 'dir8;
-            }
-            captures.insert(i);
         }
-        captures
+        captured
     }
 
-    /// `pos` offset by a signed direction
-    /// returns `None` if that lands off board
-    pub fn offset(&self, pos: Vec2, d: (isize, isize)) -> Option<Vec2> {
-        let next = pos.checked_add_signed(d)?;
-        (next.x < self.size && next.y < self.size).then_some(next)
-    }
-
-    /// Would `player` at `pos` form a free three on the `axis` ?
-    fn is_free_three(&self, player: Color, pos: Vec2, (dx, dy): (isize, isize)) -> bool {
-        // pos-4 ..= pos+4 along the axis, `None` off the board
-        let line: [Option<Option<Color>>; 9] = std::array::from_fn(|i| {
-            let k = (i as isize) - 4;
-            if k == 0 {
-                return Some(Some(player)); // the stone we're testing
-            }
-            self.offset(pos, (dx * k, dy * k)).map(|p| self[p])
-        });
+    /// Would `player` at `pos` form a free three on the line stepping `d`?
+    fn is_free_three(&self, player: Color, pos: Pos, d: isize) -> bool {
         let (empty, own) = (Some(None), Some(Some(player)));
+
+        // pos-4 ..= pos+4 along the line, `None` off the board
+        let mut line = [None; 9];
+        line[4] = own; // the stone we're testing
+        for (k, p) in self.ray(pos, d).take(4).enumerate() {
+            line[5 + k] = Some(self[p]);
+        }
+        for (k, p) in self.ray(pos, -d).take(4).enumerate() {
+            line[3 - k] = Some(self[p]);
+        }
 
         // every 6-cell window whose inner four contains pos
         (0..4).any(|a| {
@@ -123,36 +69,22 @@ impl Snapshot {
         })
     }
 
-    /// does this move make free threes on two or more axes?
-    fn is_double_three(&self, player: Color, pos: Vec2) -> bool {
-        AXES.into_iter()
-            .filter(|&axis| self.is_free_three(player, pos, axis))
+    /// does this move make free threes on two or more lines?
+    fn is_double_three(&self, player: Color, pos: Pos) -> bool {
+        // the first four directions are the four lines through `pos`
+        self.directions()[..4]
+            .iter()
+            .filter(|&&d| self.is_free_three(player, pos, d))
             .count()
             >= 2
-    }
-
-    /// Convert .get_captures() to the position of the captures
-    fn get_captures_pos(&self, player: Color, pos: Vec2) -> Vec<Vec2> {
-        self.get_captures(player, pos)
-            .iter()
-            .flat_map(|d| {
-                let first = self
-                    .offset(pos, d)
-                    .expect("capture direction was bounds-checked");
-                let second = self
-                    .offset(first, d)
-                    .expect("capture direction was bounds-checked");
-                [first, second]
-            })
-            .collect()
     }
 
     /// does the move at `pos` answer the `fives`?
     /// true if there's no five; otherwise must be a capture that either
     /// breaks every five or reaches 10 captured stones
-    fn breaks_fives(&self, last: Move, color: Color, pos: Vec2) -> bool {
+    fn breaks_fives(&self, last: Move, color: Color, pos: Pos) -> bool {
         // the opponent's last move made a five: only allow captures that break it
-        let removed = self.get_captures_pos(color, pos);
+        let removed = self.get_captures(color, pos);
         if removed.is_empty() {
             return false;
         }
@@ -168,28 +100,24 @@ impl Snapshot {
     /// Empty if the game is over: ten stones captured, or a five that no
     /// capture can break
     /// Check for 5 in a row only with the last move in history
-    pub fn legal_moves(&self, color: Color) -> Vec<Vec2> {
+    pub fn legal_moves(&self, color: Color) -> Vec<Pos> {
         // a player who captured ten stones has won: nothing is left to play
         if self.captured(Color::Black) >= STONES_TO_WIN as usize
             || self.captured(Color::White) >= STONES_TO_WIN as usize
         {
             return Vec::new();
         }
+        let empty = (0..self.goban.len()).filter(|&pos| self[pos].is_none());
         if let Some(last) = self.last
             && last.is_winning()
         {
             // must be captures that save the game
-            return self
-                .iter()
-                .filter(|&(_, sq)| sq.is_none())
-                .map(|(pos, _)| pos)
+            return empty
                 .filter(|&pos| self.breaks_fives(last, color, pos))
                 .collect();
         }
         // else, only keep the moves that are non double three
-        self.iter()
-            .filter(|&(_, sq)| sq.is_none())
-            .map(|(pos, _)| pos)
+        empty
             .filter(|&pos| {
                 !self.get_captures(color, pos).is_empty() || !self.is_double_three(color, pos)
             })
@@ -200,8 +128,12 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
 
-    use crate::board::{Color, Game};
-    use crate::vec2::Vec2;
+    use crate::board::{Color, Game, Pos};
+
+    /// every game here is on a 15x15
+    fn at(x: usize, y: usize) -> Pos {
+        y * 15 + x
+    }
 
     #[test]
     fn double_three_is_allowed_when_it_captures() {
@@ -209,7 +141,7 @@ mod tests {
         // and captures the white pair (8, 8), (9, 9) against (10, 10)
         let game = Game::from_gps("15 110,128,111,144,82,0,97,14,160,210").unwrap();
         let snapshot = game.to_snapshot();
-        let double_three = Vec2::new(7, 7);
+        let double_three = at(7, 7);
 
         assert!(snapshot.is_double_three(Color::Black, double_three));
         assert!(snapshot.legal_moves(Color::Black).contains(&double_three));
@@ -224,8 +156,8 @@ mod tests {
             Game::from_gps("15 127,142,41,43,42,0,108,14,109,210,110,224,111,7,112").unwrap();
         let move_list = game.to_snapshot().legal_moves(game.turn());
 
-        assert!(!move_list.contains(&Vec2::new(10, 2)));
-        assert_eq!(move_list, vec![Vec2::new(7, 6)]);
+        assert!(!move_list.contains(&at(10, 2)));
+        assert_eq!(move_list, vec![at(7, 6)]);
     }
 
     #[test]
@@ -239,7 +171,7 @@ mod tests {
         assert_eq!(snapshot.captured(Color::White), 8);
 
         let move_list = snapshot.legal_moves(game.turn());
-        assert_eq!(move_list, vec![Vec2::new(10, 13)]);
+        assert_eq!(move_list, vec![at(10, 13)]);
     }
 
     #[test]
@@ -250,8 +182,8 @@ mod tests {
         .unwrap();
         let move_list = game.to_snapshot().legal_moves(game.turn());
 
-        assert!(!move_list.contains(&Vec2::new(5, 6)));
-        assert_eq!(move_list, vec![Vec2::new(6, 6)]);
+        assert!(!move_list.contains(&at(5, 6)));
+        assert_eq!(move_list, vec![at(6, 6)]);
     }
 
     #[test]
@@ -259,8 +191,8 @@ mod tests {
         let game = Game::from_gps("15 109,110,112,0,224").unwrap();
         let move_list = game.to_snapshot().legal_moves(game.turn());
 
-        assert!(move_list.contains(&Vec2::new(6, 7)));
-        assert!(move_list.contains(&Vec2::new(10, 10)));
+        assert!(move_list.contains(&at(6, 7)));
+        assert!(move_list.contains(&at(10, 10)));
     }
 
     #[test]
@@ -269,12 +201,12 @@ mod tests {
 
         let snapshot = game.to_snapshot();
         let move_list = snapshot.legal_moves(game.turn());
-        let normal_move = Vec2::new(5, 7);
-        let double_free = Vec2::new(6, 7);
+        let normal_move = at(5, 7);
+        let double_free = at(6, 7);
         assert!(!move_list.contains(&double_free));
         assert!(move_list.contains(&normal_move));
         let move_list = snapshot.legal_moves(game.turn().other());
-        let double_free = Vec2::new(9, 3);
+        let double_free = at(9, 3);
         assert!(!move_list.contains(&double_free));
         assert!(move_list.contains(&normal_move));
     }

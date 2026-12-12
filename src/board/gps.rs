@@ -10,10 +10,7 @@
 //!
 //! The engine itself shouldnt use GPS. This is to facilitate tests and debugging
 
-use crate::{
-    board::{Game, Snapshot},
-    vec2::Vec2,
-};
+use crate::board::{Game, Pos, Snapshot};
 
 impl Game {
     /// Encode the position as a GPS string.
@@ -21,7 +18,7 @@ impl Game {
         let mut history = self
             .moves()
             .iter()
-            .map(|m| (m.y * self.size() + m.x).to_string())
+            .map(|m| m.to_string())
             .collect::<Vec<_>>()
             .join(",");
 
@@ -63,12 +60,11 @@ impl Game {
         // the snapshot follows the replay, to check each move is legal
         let mut snap = Snapshot::new(size);
         for m in history.split(",") {
-            let coord: usize = m
+            let mov: Pos = m
                 .parse()
                 .map_err(|_| format!("bad move {m:?} in history"))?;
-            let mov = Vec2::new(coord % size, coord / size);
             if !snap.is_move_legal(mov, game.turn()) {
-                return Err(format!("Illegal move: {m:?} tried to play at {mov:?}"));
+                return Err(format!("Illegal move: {m:?}"));
             }
             snap.play(mov, game.turn());
             game.play(mov);
@@ -84,17 +80,17 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        // on a 9x9, black's last move at (3, 0) captures the white pair at (1, 0) and (2, 0)
+        // on a 9x9, black's last move at 3 captures the white pair at 1 and 2
         let gps = "9 0,1,80,2,3";
         let game = Game::from_gps(gps).unwrap();
         assert_eq!(game.size(), 9);
         let mut snap = Snapshot::new(game.size());
         game.fill_snapshot(&mut snap);
-        assert_eq!(snap[Vec2::new(0, 0)], Some(Color::Black));
-        assert_eq!(snap[Vec2::new(1, 0)], None);
-        assert_eq!(snap[Vec2::new(2, 0)], None);
-        assert_eq!(snap[Vec2::new(3, 0)], Some(Color::Black));
-        assert_eq!(snap[Vec2::new(8, 8)], Some(Color::Black));
+        assert_eq!(snap[0], Some(Color::Black));
+        assert_eq!(snap[1], None);
+        assert_eq!(snap[2], None);
+        assert_eq!(snap[3], Some(Color::Black));
+        assert_eq!(snap[80], Some(Color::Black));
         assert_eq!(snap.captured(Color::Black), 2);
         assert_eq!(snap.captured(Color::White), 0);
         assert_eq!(game.turn(), Color::White);
@@ -104,7 +100,7 @@ mod tests {
     #[test]
     fn encodes_a_played_game() {
         let mut game = Game::new(9);
-        game.play(Vec2::new(4, 4));
+        game.play(40);
         assert_eq!(game.to_gps(), "9 40");
     }
 
@@ -121,12 +117,9 @@ mod tests {
     }
 
     #[test]
-    fn decodes_moves_row_by_row() {
+    fn decodes_the_history() {
         let game = Game::from_gps("9 40,41,49").unwrap();
-        assert_eq!(
-            game.moves(),
-            [Vec2::new(4, 4), Vec2::new(5, 4), Vec2::new(4, 5)]
-        );
+        assert_eq!(game.moves(), [40, 41, 49]);
         assert_eq!(game.turn(), Color::White);
     }
 

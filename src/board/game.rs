@@ -1,13 +1,9 @@
-use crate::{
-    board::{Color, Snapshot},
-    vec2::Vec2,
-};
+use crate::board::{Color, Pos, Snapshot};
 
-pub const STONES_PER_CAPTURE: u8 = 2;
 pub const STONES_TO_WIN: u8 = 10; // 5 pairs
 
 pub struct Game {
-    moves: Vec<Vec2>,
+    moves: Vec<Pos>,
     size: usize,
 }
 
@@ -61,11 +57,11 @@ impl Game {
         }
     }
 
-    pub fn moves(&self) -> &[Vec2] {
+    pub fn moves(&self) -> &[Pos] {
         &self.moves
     }
 
-    pub fn play(&mut self, pos: Vec2) {
+    pub fn play(&mut self, pos: Pos) {
         self.moves.push(pos);
     }
 }
